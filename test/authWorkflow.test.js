@@ -7,13 +7,17 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const responseHelper = require('../server/utils/responseHelper');
 
-function fixture() {
+function fixture({ emailConfigured = true, emailSent = true } = {}) {
     const users = [], codes = [], mail = [];
+    const sendEmail = async (...value) => {
+        mail.push(value);
+        return emailSent;
+    };
     const deps = {
         bcrypt, jsonwebtoken: jwt, responseHelper,
         generateCode: () => '123456',
         auditLogModel: { log: async () => {} }, notificationModel: { create: async () => {} },
-        mailer: { sendVerificationEmail: async (...value) => mail.push(value), sendForgotPasswordEmail: async (...value) => mail.push(value) },
+        mailer: { isEmailDeliveryConfigured: () => emailConfigured, sendVerificationEmail: sendEmail, sendForgotPasswordEmail: sendEmail },
         userModel: {
             findByEmail: async email => users.find(user => user.email === email),
             createUser: async value => { const user = { id: `user-${users.length}`, ...value }; users.push(user); return user; },
@@ -36,6 +40,28 @@ function fixture() {
     return { users, codes, mail, call };
 }
 const credentials = { email: 'fixture@example.invalid', password: 'TestPassword123', full_name: 'Test Account' };
+
+test('OTP requests reject missing delivery configuration before creating an account or code', async () => {
+    const app = fixture({ emailConfigured: false });
+    for (const method of ['register', 'resendCode', 'forgotPassword']) {
+        const result = await app.call(method, { ...credentials, role: 'tenant' });
+        assert.equal(result.code, 503);
+    }
+    assert.equal(app.users.length, 0);
+    assert.equal(app.codes.length, 0);
+    assert.equal(app.mail.length, 0);
+});
+
+test('a failed verification email leaves the created account available for resend', async () => {
+    const app = fixture({ emailSent: false });
+    const registration = await app.call('register', { ...credentials, role: 'tenant' });
+    assert.equal(registration.code, 201);
+    assert.equal(registration.body.data.verification_email_sent, false);
+    assert.equal((await app.call('resendCode', { email: credentials.email })).code, 503);
+    const existing = await app.call('forgotPassword', { email: credentials.email });
+    const unknown = await app.call('forgotPassword', { email: 'unknown@example.invalid' });
+    assert.deepEqual(existing.body, unknown.body);
+});
 
 for (const role of ['tenant', 'landlord']) {
     test(`${role} registration, verification and approval gate`, async () => {

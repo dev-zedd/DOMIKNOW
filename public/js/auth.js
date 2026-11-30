@@ -102,6 +102,7 @@ async function handleRegister(e) {
         if (response.ok) {
             // Redirect to verify page with email
             const verifyParams = new URLSearchParams({ email: data.email });
+            if (result.data?.verification_email_sent === false) verifyParams.set('delivery', 'failed');
             const redirectUrl = domiknowSafeAuthRedirect(new URLSearchParams(window.location.search).get('redirect'));
             if (redirectUrl) verifyParams.set('redirect', redirectUrl);
             window.location.href = `verify-code.html?${verifyParams.toString()}`;
@@ -301,6 +302,9 @@ window.logout = logout;
 
 // Set up logout buttons if they exist
 document.addEventListener('DOMContentLoaded', () => {
+    if (document.getElementById('verifyForm') && new URLSearchParams(window.location.search).get('delivery') === 'failed') {
+        showError('Your account was created. Use Resend Code to try sending your verification email again.');
+    }
     const logoutBtn = document.getElementById('logoutBtn');
     if (logoutBtn) {
         logoutBtn.addEventListener('click', () => window.logout());

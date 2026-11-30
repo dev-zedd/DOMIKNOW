@@ -5,8 +5,11 @@ const verificationModel = require('../models/verificationModel');
 const auditLogModel = require('../models/auditLogModel');
 const notificationModel = require('../models/notificationModel');
 const generateCode = require('../utils/generateCode');
-const { sendVerificationEmail, sendForgotPasswordEmail } = require('../config/mailer');
+const { isEmailDeliveryConfigured, sendVerificationEmail, sendForgotPasswordEmail } = require('../config/mailer');
 const responseHelper = require('../utils/responseHelper');
+
+const emailUnavailableMessage = 'Email delivery is temporarily unavailable. Please try again later.';
+const passwordResetMessage = 'If your email is registered, look for a password reset code in your inbox.';
 
 const authController = {
     async register(req, res) {
@@ -22,6 +25,10 @@ const authController = {
             const allowedRoles = ['tenant', 'landlord'];
             if (!allowedRoles.includes(role)) {
                 return responseHelper.error(res, 'Invalid role. Public registration is available only for tenants and landlords.');
+            }
+
+            if (!isEmailDeliveryConfigured()) {
+                return responseHelper.error(res, emailUnavailableMessage, null, 503);
             }
 
             // 3. Check duplicate email
@@ -54,13 +61,16 @@ const authController = {
             await verificationModel.saveCode(newUser.id, email, code, expiresAt);
 
             // 8. Send email
-            await sendVerificationEmail(email, code);
+            const emailSent = await sendVerificationEmail(email, code);
 
             // 9. Audit log
             await auditLogModel.log(newUser.id, 'REGISTER', `User registered as ${role}`);
 
             // 10. Return success
-            return responseHelper.success(res, 'Registration successful. Please check your email for the verification code.', { id: newUser.id }, 201);
+            const message = emailSent
+                ? 'Registration successful. Please check your email for the verification code.'
+                : 'Your account was created. Use Resend Code to try sending your verification email again.';
+            return responseHelper.success(res, message, { id: newUser.id, verification_email_sent: emailSent }, 201);
 
         } catch (error) {
             console.error('Register error:', error);
@@ -130,6 +140,9 @@ const authController = {
             if (!email) {
                 return responseHelper.error(res, 'Email is required.');
             }
+            if (!isEmailDeliveryConfigured()) {
+                return responseHelper.error(res, emailUnavailableMessage, null, 503);
+            }
 
             // 1. Check user exists and is not verified
             const user = await userModel.findByEmail(email);
@@ -148,7 +161,9 @@ const authController = {
             await verificationModel.saveCode(user.id, email, code, expiresAt);
 
             // 4. Send email
-            await sendVerificationEmail(email, code);
+            if (!await sendVerificationEmail(email, code)) {
+                return responseHelper.error(res, emailUnavailableMessage, null, 503);
+            }
 
             // 5. Audit log
             await auditLogModel.log(user.id, 'RESEND_CODE', 'User requested a new verification code.');
@@ -245,12 +260,15 @@ const authController = {
             if (!email) {
                 return responseHelper.error(res, 'Email is required.');
             }
+            if (!isEmailDeliveryConfigured()) {
+                return responseHelper.error(res, emailUnavailableMessage, null, 503);
+            }
 
             // 1. Verify user exists
             const user = await userModel.findByEmail(email);
             if (!user) {
                 // Return success even if email not found for security, but do not send email
-                return responseHelper.success(res, 'If your email is registered, we have sent a password reset code.');
+                return responseHelper.success(res, passwordResetMessage);
             }
 
             // 2. Generate reset code
@@ -266,7 +284,7 @@ const authController = {
             // 5. Audit log
             await auditLogModel.log(user.id, 'FORGOT_PASSWORD_REQUEST', `User requested password reset code`);
 
-            return responseHelper.success(res, 'Password reset code sent. Please check your email.');
+            return responseHelper.success(res, passwordResetMessage);
 
         } catch (error) {
             console.error('Forgot password error:', error);

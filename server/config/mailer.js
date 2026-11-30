@@ -2,20 +2,73 @@ require('dotenv').config();
 const nodemailer = require('nodemailer');
 
 const smtpPass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+const brevoApiKey = process.env.BREVO_API_KEY?.trim();
+const brevoFromEmail = process.env.BREVO_FROM_EMAIL?.trim();
+const useBrevo = Boolean(brevoApiKey || brevoFromEmail);
 
 const transporter = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port: process.env.SMTP_PORT,
     secure: process.env.SMTP_SECURE === 'true', // true for 465, false for other ports
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     auth: {
         user: process.env.SMTP_USER,
         pass: smtpPass,
     },
 });
 
+function isEmailDeliveryConfigured() {
+    return useBrevo
+        ? Boolean(brevoApiKey && brevoFromEmail)
+        : Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && smtpPass);
+}
+
+async function deliverEmail({ to, subject, html }) {
+    if (!isEmailDeliveryConfigured()) {
+        console.error('Transactional email is not configured.');
+        return false;
+    }
+
+    try {
+        if (useBrevo) {
+            const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+                method: 'POST',
+                headers: {
+                    'api-key': brevoApiKey,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    sender: { name: 'DomiKnow', email: brevoFromEmail },
+                    to: [{ email: to }],
+                    subject,
+                    htmlContent: html
+                }),
+                signal: AbortSignal.timeout(10000)
+            });
+            await response.body?.cancel();
+            if (!response.ok) {
+                console.error('Brevo rejected transactional email.', { status: response.status });
+                return false;
+            }
+        } else {
+            await transporter.sendMail({
+                from: process.env.SMTP_FROM || 'DomiKnow <no-reply@domiknow.com>',
+                to,
+                subject,
+                html
+            });
+        }
+        return true;
+    } catch {
+        console.error(useBrevo ? 'Brevo email request failed.' : 'SMTP email request failed.');
+        return false;
+    }
+}
+
 const sendVerificationEmail = async (toEmail, verificationCode) => {
     const mailOptions = {
-        from: process.env.SMTP_FROM || 'DomiKnow <no-reply@domiknow.com>',
         to: toEmail,
         subject: 'DomiKnow - Email Verification Code',
         html: `
@@ -32,22 +85,11 @@ const sendVerificationEmail = async (toEmail, verificationCode) => {
         `,
     };
 
-    try {
-        await transporter.sendMail(mailOptions);
-        console.log(`Verification email sent to ${toEmail}`);
-        return true;
-    } catch (error) {
-        console.error('Error sending email:', error.message || error);
-        console.log(`\n==================================================`);
-        console.log(`[DEV VERIFICATION CODE FOR ${toEmail}]: ${verificationCode}`);
-        console.log(`==================================================\n`);
-        return false;
-    }
+    return deliverEmail(mailOptions);
 };
 
 const sendForgotPasswordEmail = async (toEmail, resetCode) => {
     const mailOptions = {
-        from: process.env.SMTP_FROM || 'DomiKnow <no-reply@domiknow.com>',
         to: toEmail,
         subject: 'DomiKnow - Password Reset Code',
         html: `
@@ -64,22 +106,11 @@ const sendForgotPasswordEmail = async (toEmail, resetCode) => {
         `,
     };
 
-    try {
-        await transporter.sendMail(mailOptions);
-        console.log(`Password reset email sent to ${toEmail}`);
-        return true;
-    } catch (error) {
-        console.error('Error sending password reset email:', error.message || error);
-        console.log(`\n==================================================`);
-        console.log(`[DEV RESET CODE FOR ${toEmail}]: ${resetCode}`);
-        console.log(`==================================================\n`);
-        return false;
-    }
+    return deliverEmail(mailOptions);
 };
 
 const sendMaintenanceInvitationEmail = async (toEmail, { fullName, verificationCode, setupUrl }) => {
     const mailOptions = {
-        from: process.env.SMTP_FROM || 'DomiKnow <no-reply@domiknow.com>',
         to: toEmail,
         subject: 'DomiKnow - Maintenance Staff Account Invitation',
         html: `
@@ -112,22 +143,12 @@ const sendMaintenanceInvitationEmail = async (toEmail, { fullName, verificationC
         `,
     };
 
-    try {
-        await transporter.sendMail(mailOptions);
-        console.log(`Maintenance invitation email sent to ${toEmail}`);
-        return true;
-    } catch (error) {
-        console.error('Error sending maintenance invitation email:', error.message || error);
-        console.log(`\n==================================================`);
-        console.log(`[DEV MAINTENANCE INVITATION CODE FOR ${toEmail}]: ${verificationCode}`);
-        if (setupUrl) console.log(`[DEV SETUP URL]: ${setupUrl}`);
-        console.log(`==================================================\n`);
-        return false;
-    }
+    return deliverEmail(mailOptions);
 };
 
 module.exports = {
     transporter,
+    isEmailDeliveryConfigured,
     sendVerificationEmail,
     sendForgotPasswordEmail,
     sendMaintenanceInvitationEmail
