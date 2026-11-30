@@ -1,17 +1,9 @@
 (function () {
     'use strict';
 
-    const CARTO_TILES = {
-        light: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-        dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-    };
-
-    const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>';
+    const STREET_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const STREET_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
     const ESRI_ATTRIBUTION = 'Tiles &copy; Esri';
-
-    function currentTheme() {
-        return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-    }
 
     function escapeHtml(value) {
         const node = document.createElement('div');
@@ -22,21 +14,18 @@
     function addBasemap(map, options = {}) {
         if (!map || typeof window.L === 'undefined') return null;
 
-        let activeTheme = currentTheme();
-        const createThemeLayer = (theme) => L.tileLayer(CARTO_TILES[theme], {
-            attribution: ATTRIBUTION,
-            maxZoom: options.maxZoom ||  20,
-            maxNativeZoom: options.maxNativeZoom || 20,
-            subdomains: 'abcd',
-            detectRetina: true,
+        const layer = L.tileLayer(STREET_TILES, {
+            attribution: STREET_ATTRIBUTION,
+            className: 'domiknow-street-tiles',
+            maxZoom: options.maxZoom || 20,
+            maxNativeZoom: Math.min(options.maxNativeZoom || 19, 19),
+            referrerPolicy: 'strict-origin-when-cross-origin',
             updateWhenIdle: true
         });
-        let layer = createThemeLayer(activeTheme);
         const basemapGroup = L.layerGroup([layer]);
 
         const container = map.getContainer();
         container.classList.add('domiknow-map');
-        container.dataset.mapTheme = activeTheme;
         let loadingTimeout;
         const setMapLoading = (loading) => {
             window.clearTimeout(loadingTimeout);
@@ -52,35 +41,7 @@
         layer.once('load', () => setMapLoading(false));
         basemapGroup.addTo(map);
 
-        const observer = new MutationObserver(() => {
-            const nextTheme = currentTheme();
-            if (nextTheme === activeTheme) return;
-
-            const nextLayer = createThemeLayer(nextTheme);
-            if (map.hasLayer(basemapGroup)) {
-                setMapLoading(true);
-                nextLayer.once('load', () => {
-                    basemapGroup.removeLayer(layer);
-                    layer = nextLayer;
-                    setMapLoading(false);
-                });
-                basemapGroup.addLayer(nextLayer);
-            } else {
-                basemapGroup.clearLayers();
-                basemapGroup.addLayer(nextLayer);
-                layer = nextLayer;
-            }
-            activeTheme = nextTheme;
-            container.dataset.mapTheme = nextTheme;
-        });
-
-        observer.observe(document.documentElement, {
-            attributes: true,
-            attributeFilter: ['data-theme']
-        });
-
         map.once('unload', () => {
-            observer.disconnect();
             window.clearTimeout(loadingTimeout);
         });
         return basemapGroup;

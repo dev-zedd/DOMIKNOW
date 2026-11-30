@@ -37,6 +37,10 @@ const notificationRoutes = require('./routes/notificationRoutes');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+if (process.env.RENDER === 'true') {
+    app.set('trust proxy', 1);
+}
+
 // Security middleware
 app.use(helmet({
     contentSecurityPolicy: {
@@ -57,8 +61,10 @@ app.use(helmet({
 
 // CORS configuration
 const allowedOrigins = process.env.ALLOWED_ORIGINS
-    ? process.env.ALLOWED_ORIGINS.split(',')
-    : ['http://localhost:3000', 'http://127.0.0.1:3000'];
+    ? process.env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim())
+    : process.env.RENDER_EXTERNAL_URL
+        ? [process.env.RENDER_EXTERNAL_URL]
+        : ['http://localhost:3000', 'http://127.0.0.1:3000'];
 
 app.use(cors({
     origin: function (origin, callback) {
@@ -76,6 +82,10 @@ app.use(cors({
 
 // Compression middleware
 app.use(compression());
+
+app.get('/health', (_req, res) => {
+    res.json({ status: 'ok' });
+});
 
 // Body parsing middleware (Increased limit for Base64 evidence and image uploads)
 app.use(express.json({ limit: '100mb' }));

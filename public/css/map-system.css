@@ -619,6 +619,10 @@
   filter: saturate(0.7) contrast(0.94) brightness(0.9);
 }
 
+[data-theme="dark"] .domiknow-map .domiknow-street-tiles {
+  filter: invert(1) hue-rotate(180deg) brightness(1.16);
+}
+
 [data-theme="dark"] .domiknow-map :where(.leaflet-bar, .leaflet-control-layers, .leaflet-control-attribution),
 [data-theme="dark"] .domiknow-map-legend {
   border-color: rgba(71, 85, 105, 0.88) !important;
